@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lego Minifig Face Mapper</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f0f0;
+            user-select: none;
+            touch-action: none;
+        }
+        .container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 1rem;
+        }
+        #video-feed {
+            border-radius: 0.75rem;
+            width: 100%;
+            max-width: 400px;
+            height: auto;
+            border: 4px solid #fff;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .controls {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1rem;
+            margin-top: 1rem;
+        }
+        .button-group {
+            display: flex;
+            gap: 1rem;
+        }
+        #capture-btn {
+            background-color: #ffcc00;
+            color: #1a202c;
+            font-weight: bold;
+            padding: 0.75rem 1.5rem;
+            border-radius: 9999px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        #capture-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 10px -1px rgba(0, 0, 0, 0.15), 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        #message-box {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.7);
+            color: #fff;
+            padding: 1rem 2rem;
+            border-radius: 0.75rem;
+            text-align: center;
+            display: none;
+            z-index: 100;
+        }
+        .hidden-canvas {
+            display: none;
+        }
+        #print-instructions, #dimensions {
+            margin-top: 2rem;
+            padding: 1.5rem;
+            background-color: #f9fafb;
+            border-radius: 1rem;
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+        }
+        .slider-control, .color-control {
+            width: 100%;
+            max-width: 400px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container bg-white p-6 rounded-3xl shadow-2xl w-full max-w-2xl mx-auto my-4">
+    <h1 class="text-3xl font-bold text-center text-gray-800 mb-2">Minifig Face Mapper</h1>
+    <p class="text-center text-gray-600 mb-4">
+        Hold your face in the frame, click the button, and see it on a 3D minifig head!
+    </p>
+
+    <video id="video-feed" class="rounded-xl shadow-lg" autoplay playsinline></video>
+
+    <div class="controls mt-4">
+        <div class="button-group">
+            <button id="capture-btn" class="rounded-full shadow-lg">Capture Face</button>
+            <button id="toggle-lines-btn" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-full font-bold">Show Lines</button>
+        </div>
+        <div class="slider-control mt-4">
+            <label for="line-position-slider" class="block text-sm font-medium text-gray-700 mb-2">
+                Adjust Face Width
+            </label>
+            <input type="range" id="line-position-slider" name="line-position-slider" min="10" max="100" value="50" class="w-full">
+        </div>
+        <div class="color-control mt-4">
+            <label for="head-color-picker" class="block text-sm font-medium text-gray-700 mb-2">
+                Choose Head Color
+            </label>
+            <input type="color" id="head-color-picker" name="head-color-picker" value="#fde047" class="w-full h-10 rounded-lg border-2 border-gray-300">
+        </div>
+    </div>
+
+    <!-- Canvas for 3D model -->
+    <canvas id="render-canvas" class="w-full h-96 mt-4 rounded-xl shadow-inner"></canvas>
+
+    <!-- Hidden elements for processing -->
+    <canvas id="hidden-2d-canvas" class="hidden-canvas"></canvas>
+    <img id="temp-img" class="hidden-canvas" />
+
+    <div id="message-box" class="rounded-xl"></div>
+    
+    <div id="print-instructions" class="mt-4 hidden-canvas">
+        <h2 class="text-xl font-semibold mb-2 text-gray-800">Printing Instructions</h2>
+        <p class="text-gray-600 mb-2">
+            After capturing your face, you can right-click (or long-press on mobile) and save the image from the video feed. Here's what you can do next:
+        </p>
+        <ul class="list-disc list-inside text-gray-600 space-y-1">
+            <li>Find an image editing program (like GIMP, Photoshop, or a free online editor).</li>
+            <li>Create a new document with a size of approximately 1 cm wide by 0.5 cm tall.</li>
+            <li>Import your saved face image. Scale and crop it to fit this space, making sure it looks correct.</li>
+            <li>Print the final image on a sticker sheet or a high-quality label.</li>
+            <li>Carefully cut out the sticker and wrap it around the front of a real Lego minifig head.</li>
+        </ul>
+    </div>
+    
+</div>
+
+<script>
+    // Global variables
+    let scene, camera, renderer, headGroup, faceMesh, headMesh, headMaterial, faceMaterial, line1, line2;
+    let headLoaded = false;
+    let isDragging = false;
+    let previousMousePosition = { x: 0, y: 0 };
+    let rotationSpeed = 0.005;
+
+    // Element references
+    const video = document.getElementById('video-feed');
+    const captureButton = document.getElementById('capture-btn');
+    const toggleLinesButton = document.getElementById('toggle-lines-btn');
+    const positionSlider = document.getElementById('line-position-slider');
+    const colorPicker = document.getElementById('head-color-picker');
+    const renderCanvas = document.getElementById('render-canvas');
+    const hidden2dCanvas = document.getElementById('hidden-2d-canvas');
+    const tempImg = document.getElementById('temp-img');
+    const messageBox = document.getElementById('message-box');
+
+    function showMessage(msg, duration = 3000) {
+        messageBox.textContent = msg;
+        messageBox.style.display = 'block';
+        setTimeout(() => {
+            messageBox.style.display = 'none';
+        }, duration);
+    }
+
+    // Initialize Three.js scene
+    function initThreeJS() {
+        const aspectRatio = renderCanvas.clientWidth / renderCanvas.clientHeight;
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(75, aspectRatio, 0.1, 1000);
+        camera.position.z = 2.5;
+
+        renderer = new THREE.WebGLRenderer({ canvas: renderCanvas, antialias: true, alpha: true });
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(renderCanvas.clientWidth, renderCanvas.clientHeight);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(0, 5, 5).normalize();
+        scene.add(directionalLight);
+
+        createMinifigHead();
+        animate();
+    }
+
+    // Create the Lego Minifig head model
+    function createMinifigHead() {
+        headGroup = new THREE.Group();
+        scene.add(headGroup);
+
+        const headGeometry = new THREE.CylinderGeometry(0.8, 0.8, 1.2, 32);
+        const knobGeometry = new THREE.CylinderGeometry(0.5, 0.5, 0.3, 32);
+        const neckTorus = new THREE.TorusGeometry(0.4, 0.08, 16, 100);
+
+        headMaterial = new THREE.MeshLambertMaterial({ color: 0xfde047 });
+        faceMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff }); // Placeholder material
+
+        // Main head mesh
+        headMesh = new THREE.Mesh(headGeometry, headMaterial);
+        headGroup.add(headMesh);
+
+        // Knob mesh
+        const knobMesh = new THREE.Mesh(knobGeometry, headMaterial);
+        knobMesh.position.y = 0.75;
+        headGroup.add(knobMesh);
+
+        // Neck torus mesh
+        const neckMesh = new THREE.Mesh(neckTorus, headMaterial);
+        neckMesh.position.y = -0.7;
+        neckMesh.rotation.x = Math.PI / 2;
+        headGroup.add(neckMesh);
+
+        // Face mesh (placeholder, will be updated)
+        faceMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.2, 32, 1, false, -Math.PI/2, Math.PI), faceMaterial);
+        faceMesh.visible = false; // Initially invisible until a face is captured
+        headGroup.add(faceMesh);
+
+        // Create the vertical lines
+        const lineHeight = 1.2;
+        const lineRadius = 0.01;
+        const lineMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
+        const lineGeometry = new THREE.CylinderGeometry(lineRadius, lineRadius, lineHeight, 8);
+
+        line1 = new THREE.Mesh(lineGeometry, lineMaterial);
+        line2 = new THREE.Mesh(lineGeometry, lineMaterial);
+        headGroup.add(line1, line2);
+        
+        // Initial line position
+        updateLinePosition(positionSlider.value);
+
+        headLoaded = true;
+    }
+
+    // Update the position of the vertical lines based on the slider value
+    function updateLinePosition(sliderValue) {
+        const headRadius = 0.8;
+        const faceWidthPercentage = parseFloat(sliderValue) / 100;
+        const angle = THREE.MathUtils.degToRad(faceWidthPercentage * 90);
+        const xPos = headRadius * Math.sin(angle);
+        const zPos = headRadius * Math.cos(angle);
+
+        if (line1 && line2) {
+            line1.position.set(xPos, 0, zPos);
+            line1.rotation.y = -angle;
+
+            line2.position.set(-xPos, 0, zPos);
+            line2.rotation.y = angle;
+        }
+    }
+
+    // Animation loop for 3D rendering
+    function animate() {
+        requestAnimationFrame(animate);
+        if (headGroup) {
+            headGroup.rotation.y += rotationSpeed;
+        }
+        renderer.render(scene, camera);
+    }
+
+    // Handle mouse/touch events for rotation
+    function onMouseDown(event) {
+        isDragging = true;
+        previousMousePosition.x = event.clientX || event.touches[0].clientX;
+        previousMousePosition.y = event.clientY || event.touches[0].clientY;
+        rotationSpeed = 0; // Stop automatic rotation
+    }
+
+    function onMouseUp(event) {
+        isDragging = false;
+        rotationSpeed = 0.005; // Resume automatic rotation
+    }
+
+    function onMouseMove(event) {
+        if (!isDragging) return;
+        const clientX = event.clientX || event.touches[0].clientX;
+        const deltaX = clientX - previousMousePosition.x;
+        headGroup.rotation.y += deltaX * 0.01;
+        previousMousePosition.x = clientX;
+    }
+
+    renderCanvas.addEventListener('mousedown', onMouseDown, false);
+    renderCanvas.addEventListener('mouseup', onMouseUp, false);
+    renderCanvas.addEventListener('mousemove', onMouseMove, false);
+    renderCanvas.addEventListener('mouseleave', onMouseUp, false);
+
+    renderCanvas.addEventListener('touchstart', onMouseDown, false);
+    renderCanvas.addEventListener('touchend', onMouseUp, false);
+    renderCanvas.addEventListener('touchmove', onMouseMove, false);
+
+    // Get access to the camera feed
+    async function setupCamera() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = stream;
+        } catch (err) {
+            console.error("Error accessing the camera: ", err);
+            showMessage("Error accessing the camera. Please check your permissions.");
+        }
+    }
+
+    // Capture the face and apply it as a texture
+    captureButton.addEventListener('click', () => {
+        if (!headLoaded) {
+            showMessage("3D model not ready yet. Please wait.");
+            return;
+        }
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+            const context = hidden2dCanvas.getContext('2d');
+            const videoWidth = video.videoWidth;
+            const videoHeight = video.videoHeight;
+            const size = Math.min(videoWidth, videoHeight);
+            
+            // Set hidden canvas dimensions
+            hidden2dCanvas.width = size;
+            hidden2dCanvas.height = size;
+            
+            // Draw a square from the center of the video feed onto the hidden canvas
+            const sx = (videoWidth - size) / 2;
+            const sy = (videoHeight - size) / 2;
+            context.drawImage(video, sx, sy, size, size, 0, 0, size, size);
+
+            // Create texture from the hidden canvas
+            const texture = new THREE.CanvasTexture(hidden2dCanvas);
+            texture.needsUpdate = true;
+            
+            // Update the face mesh to show the new face
+            faceMesh.material = new THREE.MeshLambertMaterial({ map: texture });
+            faceMesh.visible = true;
+            
+            showMessage("Face captured! Check out your 3D minifig head.");
+            
+        } else {
+            showMessage("Camera stream not ready. Please wait a moment.");
+        }
+    });
+    
+    // Toggle the visibility of the vertical lines
+    toggleLinesButton.addEventListener('click', () => {
+        if (line1 && line2) {
+            const isVisible = line1.visible;
+            line1.visible = !isVisible;
+            line2.visible = !isVisible;
+            toggleLinesButton.textContent = isVisible ? "Show Lines" : "Hide Lines";
+        }
+    });
+
+    // Listen for slider changes to update line position
+    positionSlider.addEventListener('input', (event) => {
+        const sliderValue = parseFloat(event.target.value) / 100;
+        const thetaLength = Math.PI * sliderValue; // 0 to PI
+        
+        // Remove old face mesh and create a new one with correct dimensions
+        if (faceMesh) {
+            headGroup.remove(faceMesh);
+            faceMesh.geometry.dispose();
+        }
+        
+        const faceGeometry = new THREE.CylinderGeometry(0.8, 0.8, 1.2, 32, 1, false, -thetaLength / 2, thetaLength);
+        faceMesh = new THREE.Mesh(faceGeometry, faceMaterial);
+        faceMesh.visible = !!faceMaterial.map; // Keep it visible if it already has a texture
+        headGroup.add(faceMesh);
+
+        updateLinePosition(event.target.value);
+    });
+
+    // Listen for color picker changes
+    colorPicker.addEventListener('input', (event) => {
+        const newColor = new THREE.Color(event.target.value);
+        headMaterial.color.set(newColor);
+    });
+
+
+    // Handle window resize
+    window.addEventListener('resize', () => {
+        const aspectRatio = renderCanvas.clientWidth / renderCanvas.clientHeight;
+        camera.aspect = aspectRatio;
+        camera.updateProjectionMatrix();
+        renderer.setSize(renderCanvas.clientWidth, renderCanvas.clientHeight);
+    });
+
+    // Start the process
+    window.onload = function() {
+        initThreeJS();
+        setupCamera();
+    }
+</script>
+
+</body>
+      </html>
